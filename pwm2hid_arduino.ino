@@ -19,7 +19,6 @@ extern Joystick_ Joystick;
 
 static bool     first_signal   = true;
 static bool     in_signal_loss = false;
-static uint32_t last_valid_ms  = 0;
 static uint32_t last_emit_ms   = 0;
 
 void setup() {
@@ -33,57 +32,58 @@ void setup() {
     channel_map_init();
     pwm_reader_init();
 
-    last_valid_ms = millis();
+    last_emit_ms = millis();
 }
 
 void loop() {
-    uint32_t now = millis();
+    uint32_t now     = millis();
+    uint32_t elapsed = now - last_emit_ms;
 
-    if (now - last_emit_ms >= EMIT_INTERVAL_MS) {
+    // Atomic snapshot: read all channels and check which have fresh data.
+    noInterrupts();
+    uint16_t frame[NUM_CHANNELS];
+    bool all_updated = true;
+    bool any_updated = false;
+    for (uint8_t i = 0; i < NUM_CHANNELS; i++) {
+        frame[i] = pwm_channels[i];
+        if (pwm_updated[i]) any_updated = true;
+        else                all_updated = false;
+    }
+    // Emit when a complete receiver frame is ready (all channels fresh) and
+    // the minimum interval has elapsed, OR when the maximum interval expires
+    // with at least some data (fallback for receivers with fewer channels).
+    bool do_emit = (all_updated && elapsed >= MIN_EMIT_INTERVAL_MS) ||
+                   (any_updated && elapsed >= MAX_EMIT_INTERVAL_MS);
+    if (do_emit) {
+        for (uint8_t i = 0; i < NUM_CHANNELS; i++) pwm_updated[i] = false;
+    }
+    interrupts();
+
+    if (do_emit) {
         last_emit_ms = now;
 
-        // Atomic snapshot: copy channels and clear updated flags together.
-        noInterrupts();
-        uint16_t frame[NUM_CHANNELS];
-        bool any_updated = false;
-        for (uint8_t i = 0; i < NUM_CHANNELS; i++) {
-            frame[i] = pwm_channels[i];
-            if (pwm_updated[i]) {
-                any_updated    = true;
-                pwm_updated[i] = false;
-            }
-        }
-        interrupts();
-
-        if (any_updated) {
-            last_valid_ms = now;
-
+        if (first_signal || in_signal_loss) {
 #if SERIAL_DEBUG
-            if (first_signal) {
-                Serial.println(F("RC signal acquired"));
-            }
-            if (in_signal_loss) {
-                Serial.println(F("Signal restored"));
-            }
+            Serial.println(first_signal ? F("RC signal acquired") : F("Signal restored"));
 #endif
             first_signal   = false;
             in_signal_loss = false;
+        }
 
-            emit_channels(frame, NUM_CHANNELS);
+        emit_channels(frame, NUM_CHANNELS);
 
 #if SERIAL_DEBUG
-            Serial.print(F("ch:"));
-            for (uint8_t i = 0; i < NUM_CHANNELS; i++) {
-                Serial.print(' ');
-                Serial.print(frame[i]);
-            }
-            Serial.println();
-#endif
+        Serial.print(F("ch:"));
+        for (uint8_t i = 0; i < NUM_CHANNELS; i++) {
+            Serial.print(' ');
+            Serial.print(frame[i]);
         }
+        Serial.println();
+#endif
     }
 
     if (!in_signal_loss && !first_signal &&
-        (millis() - last_valid_ms) > SIGNAL_LOSS_MS) {
+        (millis() - last_emit_ms) > SIGNAL_LOSS_MS) {
         in_signal_loss = true;
         reset_to_neutral();
 #if SERIAL_DEBUG

@@ -129,7 +129,8 @@ For Arduino Pro Micro substitute `arduino:avr:leonardo` with `SparkFun:avr:promi
 | `AXIS_DEADBAND_US` | `0` | Suppress axis updates within ±N µs of last value |
 | `BUTTON_THRESHOLD_US` | `1500` | PPM value above which a button is pressed |
 | `BUTTON_HYSTERESIS_US` | `21` | Hysteresis around button threshold |
-| `EMIT_INTERVAL_MS` | `20` | HID report interval (50 Hz) |
+| `MIN_EMIT_INTERVAL_MS` | `5` | Minimum ms between HID reports (max rate: 200 Hz) |
+| `MAX_EMIT_INTERVAL_MS` | `50` | Fallback emit interval when not all channels update (min rate: 20 Hz) |
 | `SIGNAL_LOSS_MS` | `500` | ms without pulses before joystick resets to neutral |
 | `SERIAL_DEBUG` | `1` | Print decoded channels to Serial Monitor (set `0` for production) |
 

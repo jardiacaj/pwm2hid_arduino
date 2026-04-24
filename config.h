@@ -47,9 +47,16 @@
 #define BUTTON_HYSTERESIS_US  21
 
 // ── HID report rate ────────────────────────────────────────────────────────
-// Joystick.sendState() is called at most once per EMIT_INTERVAL_MS.
-// RC receivers output PWM at ~50 Hz (20 ms period); 20 ms matches that rate.
-#define EMIT_INTERVAL_MS  20
+// A HID report is sent when all wired channels have fresh data (one full
+// receiver frame) AND at least MIN_EMIT_INTERVAL_MS has elapsed — this
+// automatically syncs to the receiver's actual frame rate (50/100/200 Hz…).
+//
+// MAX_EMIT_INTERVAL_MS is a fallback: if not all channels update within this
+// window (e.g. receiver has fewer channels than NUM_CHANNELS), we emit with
+// whatever data is available.  Set equal to MIN_EMIT_INTERVAL_MS to always
+// emit at a fixed rate regardless of channel completion.
+#define MIN_EMIT_INTERVAL_MS   5    // maximum emit rate: 200 Hz
+#define MAX_EMIT_INTERVAL_MS  50    // minimum emit rate:  20 Hz (fallback)
 
 // ── Signal loss ────────────────────────────────────────────────────────────
 // Time (ms) with no valid pulse before the joystick is reset to neutral.
