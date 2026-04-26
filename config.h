@@ -43,8 +43,11 @@
 #define NUM_AXES     4   // ch1=X, ch2=Y, ch5=Rx, ch6=Ry
 #define NUM_BUTTONS  7   // ch3, ch4, ch7(×2 n-pos), ch8, ch9, ch10
 
-// ── Axis deadband (µs) ─────────────────────────────────────────────────────
-#define AXIS_DEADBAND_US  0
+// ── Axis central deadzone (% of half-range from centre) ────────────────────
+// Stick values within ±AXIS_DEADZONE_PCT % of the centre (relative to half
+// the calibrated axis range) snap to exactly centre, killing stick-at-rest
+// jitter without affecting precision near the extremes.  0 disables.
+#define AXIS_DEADZONE_PCT  0
 
 // ── Button thresholds ──────────────────────────────────────────────────────
 #define BUTTON_THRESHOLD_US   1500

@@ -28,9 +28,12 @@ bool     btn_last_state[NUM_BUTTONS];
 // Calibrated axis range — set by channel_map_init() so that the inversion
 // math in update_axis() and the neutral fallback in reset_to_neutral()
 // track the receiver's actual pulse range, not the config.h defaults.
-static uint16_t _axis_min    = AXIS_MIN_US;
-static uint16_t _axis_max    = AXIS_MAX_US;
-static uint16_t _axis_center = AXIS_CENTER_US;
+static uint16_t _axis_min      = AXIS_MIN_US;
+static uint16_t _axis_max      = AXIS_MAX_US;
+static uint16_t _axis_center   = AXIS_CENTER_US;
+// Width of the central deadzone in µs, computed from AXIS_DEADZONE_PCT and
+// the calibrated axis range at init time.
+static uint16_t _deadzone_us   = 0;
 
 // ── Channel map — Absima CR10P / Dumbo RC DDF-350 profile ─────────────────
 //
@@ -58,7 +61,10 @@ static void set_axis(uint8_t axis_idx, int32_t value_us) {
 static void update_axis(uint8_t axis_idx, uint16_t raw_us, bool invert) {
     int32_t value = invert ? ((int32_t)_axis_min + (int32_t)_axis_max - (int32_t)raw_us)
                            : (int32_t)raw_us;
-    if (abs(value - (int32_t)axis_last_us[axis_idx]) >= AXIS_DEADBAND_US) {
+    if (_deadzone_us > 0 && (uint32_t)abs(value - (int32_t)_axis_center) <= _deadzone_us) {
+        value = (int32_t)_axis_center;
+    }
+    if ((uint16_t)value != axis_last_us[axis_idx]) {
         axis_last_us[axis_idx] = (uint16_t)value;
         set_axis(axis_idx, value);
     }
@@ -78,6 +84,8 @@ void channel_map_init(uint16_t axis_min_us, uint16_t axis_max_us, uint16_t axis_
     _axis_min    = axis_min_us;
     _axis_max    = axis_max_us;
     _axis_center = axis_center_us;
+    // Half-range × pct / 100 → µs threshold around centre.
+    _deadzone_us = (uint16_t)(((uint32_t)(axis_max_us - axis_min_us) * AXIS_DEADZONE_PCT) / 200UL);
 
     Joystick.setXAxisRange(_axis_min,  _axis_max);
     Joystick.setYAxisRange(_axis_min,  _axis_max);

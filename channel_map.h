@@ -9,7 +9,7 @@
 #define AXIS_RX 2
 #define AXIS_RY 3
 
-// Last-sent values for deadband and hysteresis tracking.
+// Last-sent values, used to skip redundant HID emits and track button hysteresis.
 extern uint16_t axis_last_us[NUM_AXES];
 extern bool     btn_last_state[NUM_BUTTONS];
 

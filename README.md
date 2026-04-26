@@ -144,7 +144,7 @@ After calibration the firmware enters its main loop and synchronises one HID rep
 | `AXIS_CENTER_US` | `1500` | Fallback axis centre |
 | `FRAME_GAP_MIN_US` | `2000` | Fallback inter-frame gap (overridden by calibration) |
 | `CALIB_FRAMES` | `50` | Frames observed during startup calibration |
-| `AXIS_DEADBAND_US` | `0` | Suppress axis updates within ±N µs of last value |
+| `AXIS_DEADZONE_PCT` | `0` | Central deadzone — values within ±N % of the centre (relative to half the calibrated axis range) snap to centre |
 | `BUTTON_THRESHOLD_US` | `1500` | Pulse width above which a button is pressed |
 | `BUTTON_HYSTERESIS_US` | `21` | Hysteresis around button threshold |
 | `SIGNAL_LOSS_MS` | `500` | ms without a valid frame before joystick resets to neutral |
@@ -211,7 +211,7 @@ evtest /dev/input/event<N>
 | "Calibration failed" | No PWM signal on Ch1 | Check wiring; verify receiver is bound and powered |
 | Single channel stuck at centre | That pin is not connected or wrong wire | Check individual pin wiring |
 | Axis range feels wrong / asymmetric | Sticks weren't moved during calibration | Power-cycle and move sticks fully during the calibration message |
-| Axes jitter at neutral | PWM noise on the wire | Add bypass caps; increase `AXIS_DEADBAND_US` |
+| Axes jitter at neutral | PWM noise on the wire | Add bypass caps; increase `AXIS_DEADZONE_PCT` (e.g. `2` = ±2 % around centre) |
 | Device not recognised as joystick | Wrong board | Must be Leonardo or Pro Micro (ATmega32U4) |
 
 ---
