@@ -2,7 +2,7 @@
 
 Arduino firmware that reads individual PWM channel outputs from an RC receiver and presents the board as a USB HID joystick — no PC software, no audio interface, no Linux required.
 
-Each receiver channel output is wired to a dedicated interrupt-capable pin. The firmware measures servo PWM pulse widths (1100–1900 µs) and reports them as USB joystick axes and buttons at ~50 Hz.
+Each receiver channel output is wired to a dedicated GPIO pin. The firmware polls all pins in a tight loop, measures servo PWM pulse widths, auto-detects the receiver's actual timing at startup, and reports the channels as USB joystick axes and buttons synchronised to the receiver's frame rate.
 
 Works on **Arduino Leonardo** and **Arduino Pro Micro** (ATmega32U4), the only common Arduino-class boards with native USB HID support.
 
@@ -18,10 +18,11 @@ Related projects:
 
 | | **pwm2hid_arduino** (this project) | **ppm2hid_arduino** |
 |--|--|--|
-| Wires to receiver | 1 wire per channel (8 wires) | 1 PPM wire total |
+| Wires to receiver | 1 wire per channel (up to 10) | 1 PPM wire total |
 | Receiver requirement | Any receiver with per-channel servo outputs | Receiver with PPM sum-signal output |
 | PPM mode activation | Not needed | Required (e.g. bind button × 3 on R10WP) |
-| Channel count | Fixed by wiring | Auto-detected at startup |
+| Channel count | Fixed by wiring (NUM_CHANNELS) | Auto-detected at startup |
+| Pin requirement | Any digital pin (polling) | Interrupt-capable pin only |
 | Timing resolution | ~4 µs (`micros()`) → ~200 steps | ~4 µs → ~200 steps |
 
 ---
@@ -34,30 +35,32 @@ Related projects:
 
 ## Wiring
 
+Channels map sequentially to Arduino pins 2–11:
+
 ```
 RC Receiver    Arduino Leonardo / Pro Micro
 ───────────────────────────────────────────────────────────
-Ch1 Signal  ── Pin 3   (INT0 / PD0)
-Ch2 Signal  ── Pin 2   (INT1 / PD1)
-Ch3 Signal  ── Pin 0   (INT2 / PD2)  *
-Ch4 Signal  ── Pin 1   (INT3 / PD3)  *
-Ch5 Signal  ── Pin 7   (INT6 / PE6)
-Ch6 Signal  ── Pin 8   (PCINT4 / PB4)
-Ch7 Signal  ── Pin 9   (PCINT5 / PB5)
-Ch8 Signal  ── Pin 10  (PCINT6 / PB6)
+Ch1  Signal ── Pin 2
+Ch2  Signal ── Pin 3
+Ch3  Signal ── Pin 4
+Ch4  Signal ── Pin 5
+Ch5  Signal ── Pin 6
+Ch6  Signal ── Pin 7
+Ch7  Signal ── Pin 8
+Ch8  Signal ── Pin 9
+Ch9  Signal ── Pin 10
+Ch10 Signal ── Pin 11
 GND         ── GND
-VCC (opt.)  ── 5V pin  (see Power section below)
+VCC (opt.)  ── 5V pin   (see Power section below)
 ```
 
-\* Pins 0 and 1 are the hardware UART RX/TX lines, but are available as GPIO on Leonardo because `Serial` uses USB CDC. Do not use them if you also need hardware `Serial1`.
-
-All 8 channels share GND with the Arduino.
+All channels share GND with the Arduino. Polling is used (no interrupts), so any digital pin works — pins 2–11 are chosen for sequential, easy wiring.
 
 **3.3 V receivers:** The ATmega32U4 digital input threshold is ~1.5 V; 3.3 V signals are detected reliably without level shifting.
 
 **Noise reduction (optional):** Add a 100 nF capacitor between each signal pin and GND, close to the connector.
 
-**Unused channels:** Leave unconfigured pins unconnected or connected to GND. A floating interrupt pin may generate spurious events; see `CHANNEL_MIN_US` / `CHANNEL_MAX_US` in `config.h` — out-of-range pulses are discarded.
+**Fewer than 10 channels:** Reduce `NUM_CHANNELS` in `config.h` and connect only the channels you use, starting from Ch1/Pin 2.
 
 ## Power
 
@@ -115,24 +118,38 @@ For Arduino Pro Micro substitute `arduino:avr:leonardo` with `SparkFun:avr:promi
 
 ---
 
+## Startup calibration
+
+When the firmware starts it observes `CALIB_FRAMES` (default 50) frames from the receiver to learn:
+
+- **Frame rate / inter-frame gap** — adapts to receivers running anywhere from ~50 Hz to >200 Hz.
+- **Axis range** — observes the actual stick travel and uses it as the HID axis range.
+
+**Move the sticks to their full extent during calibration** (the first ~1 second after powering up, while the firmware prints `Calibrating...`). If the sticks are not moved, the firmware falls back to ±500 µs around the observed centre, or to `AXIS_MIN_US` / `AXIS_MAX_US` from `config.h` if no signal arrives within 5 seconds.
+
+After calibration the firmware enters its main loop and synchronises one HID report per receiver frame.
+
+---
+
 ## Configuration (`config.h`)
 
 | Define | Default | Description |
 |--------|---------|-------------|
-| `CH1_PIN` … `CH8_PIN` | 3,2,0,1,7,8,9,10 | Interrupt-capable input pins |
-| `NUM_CHANNELS` | `8` | Number of channels wired |
-| `CHANNEL_MIN_US` | `500` | Shortest accepted pulse width |
-| `CHANNEL_MAX_US` | `2100` | Longest accepted pulse width |
-| `AXIS_MIN_US` | `1100` | Axis minimum value (µs) |
-| `AXIS_MAX_US` | `1900` | Axis maximum value (µs) |
-| `AXIS_CENTER_US` | `1500` | Axis neutral/centre value |
+| `CH1_PIN` … `CH10_PIN` | 2 … 11 | Sequential digital input pins |
+| `NUM_CHANNELS` | `10` | Number of channels wired |
+| `CHANNEL_MIN_US` | `400` | Shortest accepted pulse width |
+| `CHANNEL_MAX_US` | `2600` | Longest accepted pulse width |
+| `AXIS_MIN_US` | `1100` | Fallback axis minimum (used if calibration fails) |
+| `AXIS_MAX_US` | `1900` | Fallback axis maximum (used if calibration fails) |
+| `AXIS_CENTER_US` | `1500` | Fallback axis centre |
+| `FRAME_GAP_MIN_US` | `2000` | Fallback inter-frame gap (overridden by calibration) |
+| `CALIB_FRAMES` | `50` | Frames observed during startup calibration |
 | `AXIS_DEADBAND_US` | `0` | Suppress axis updates within ±N µs of last value |
-| `BUTTON_THRESHOLD_US` | `1500` | PPM value above which a button is pressed |
+| `BUTTON_THRESHOLD_US` | `1500` | Pulse width above which a button is pressed |
 | `BUTTON_HYSTERESIS_US` | `21` | Hysteresis around button threshold |
-| `MIN_EMIT_INTERVAL_MS` | `5` | Minimum ms between HID reports (max rate: 200 Hz) |
-| `MAX_EMIT_INTERVAL_MS` | `50` | Fallback emit interval when not all channels update (min rate: 20 Hz) |
-| `SIGNAL_LOSS_MS` | `500` | ms without pulses before joystick resets to neutral |
+| `SIGNAL_LOSS_MS` | `500` | ms without a valid frame before joystick resets to neutral |
 | `SERIAL_DEBUG` | `1` | Print decoded channels to Serial Monitor (set `0` for production) |
+| `SERIAL_BAUD` | `115200` | Serial baud rate |
 
 ---
 
@@ -149,6 +166,8 @@ For Arduino Pro Micro substitute `arduino:avr:leonardo` with `SparkFun:avr:promi
 | 7 | 3-pos switch (low) | Button | Button 2 (>1300 µs) | LB | — |
 | 7 | 3-pos switch (high) | Button | Button 3 (>1700 µs) | RB | — |
 | 8 | Momentary switch | Button | Button 4 | X | — |
+| 9 | Momentary switch | Button | Button 5 | Y | — |
+| 10 | Momentary switch | Button | Button 6 | Back | — |
 
 To change the mapping, edit `channel_map.cpp` → `emit_channels()`.
 
@@ -160,9 +179,10 @@ To change the mapping, edit `channel_map.cpp` → `emit_channels()`.
 
 ```
 pwm2hid_arduino starting
-Waiting for RC signal...
+Calibrating — move sticks to full extent now...
+Calibrated: axis 1080 .. 1920 (centre 1500)
 RC signal acquired
-ch: 1500 1500 1500 1500 1500 1500 1500 1500
+ch: 1500 1500 1500 1500 1500 1500 1500 1500 1500 1500
 ```
 
 Moving sticks should change the corresponding values.
@@ -188,11 +208,11 @@ evtest /dev/input/event<N>
 
 | Symptom | Likely cause | Fix |
 |---------|-------------|-----|
-| "Waiting for RC signal..." never advances | Wrong pins, no signal, or receiver not outputting PWM | Check wiring; verify receiver is bound and powered |
-| Single channel stuck at center | That pin is not connected or wrong wire | Check individual pin wiring |
-| Axes jitter at neutral | PWM noise or floating pin | Add bypass caps; increase `AXIS_DEADBAND_US` |
+| "Calibration failed" | No PWM signal on Ch1 | Check wiring; verify receiver is bound and powered |
+| Single channel stuck at centre | That pin is not connected or wrong wire | Check individual pin wiring |
+| Axis range feels wrong / asymmetric | Sticks weren't moved during calibration | Power-cycle and move sticks fully during the calibration message |
+| Axes jitter at neutral | PWM noise on the wire | Add bypass caps; increase `AXIS_DEADBAND_US` |
 | Device not recognised as joystick | Wrong board | Must be Leonardo or Pro Micro (ATmega32U4) |
-| Channels 3–4 pins conflict with Serial1 | Using hardware UART | Move ch3/ch4 to different interrupt pins (e.g. pin 6 with PCINT) or disable `Serial1` |
 
 ---
 

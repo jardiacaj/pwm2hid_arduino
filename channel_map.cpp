@@ -3,7 +3,7 @@
 #include <Joystick.h>
 
 // Joystick object — defined here; extern-declared in the .ino.
-// 5 buttons, 0 hat switches, X/Y/Rx/Ry axes only.
+// 7 buttons, 0 hat switches, X/Y/Rx/Ry axes only.
 Joystick_ Joystick(
     JOYSTICK_DEFAULT_REPORT_ID,
     JOYSTICK_TYPE_JOYSTICK,
@@ -25,17 +25,26 @@ Joystick_ Joystick(
 uint16_t axis_last_us[NUM_AXES];
 bool     btn_last_state[NUM_BUTTONS];
 
+// Calibrated axis range — set by channel_map_init() so that the inversion
+// math in update_axis() and the neutral fallback in reset_to_neutral()
+// track the receiver's actual pulse range, not the config.h defaults.
+static uint16_t _axis_min    = AXIS_MIN_US;
+static uint16_t _axis_max    = AXIS_MAX_US;
+static uint16_t _axis_center = AXIS_CENTER_US;
+
 // ── Channel map — Absima CR10P / Dumbo RC DDF-350 profile ─────────────────
 //
-// ch  type  axis / btn   invert  notes
-//  1   A     AXIS_X        no    steering
-//  2   A     AXIS_Y        no    throttle
-//  3   B     btn 0         —
-//  4   B     btn 1         —
-//  5   A     AXIS_RX       no
-//  6   A     AXIS_RY       no
-//  7   N     btn2/btn3     —     3-pos switch: thresholds 1300 / 1700 µs
-//  8   B     btn 4         —
+// ch   pin  type  HID
+//  1    2   axis  X       steering
+//  2    3   axis  Y       throttle
+//  3    4   btn   btn 0   momentary switch
+//  4    5   btn   btn 1   momentary switch
+//  5    6   axis  Rx      aux proportional
+//  6    7   axis  Ry      aux proportional
+//  7    8   n-pos btn 2 (>1300 µs) + btn 3 (>1700 µs)  3-pos switch
+//  8    9   btn   btn 4   momentary switch
+//  9   10   btn   btn 5
+// 10   11   btn   btn 6
 
 static void set_axis(uint8_t axis_idx, int32_t value_us) {
     switch (axis_idx) {
@@ -47,16 +56,14 @@ static void set_axis(uint8_t axis_idx, int32_t value_us) {
 }
 
 static void update_axis(uint8_t axis_idx, uint16_t raw_us, bool invert) {
-    int32_t value = invert ? (AXIS_MIN_US + AXIS_MAX_US - (int32_t)raw_us) : (int32_t)raw_us;
+    int32_t value = invert ? ((int32_t)_axis_min + (int32_t)_axis_max - (int32_t)raw_us)
+                           : (int32_t)raw_us;
     if (abs(value - (int32_t)axis_last_us[axis_idx]) >= AXIS_DEADBAND_US) {
         axis_last_us[axis_idx] = (uint16_t)value;
         set_axis(axis_idx, value);
     }
 }
 
-// Hysteresis follows ppm2hid uinput.py:
-//   pressed state  → threshold lowered by hysteresis (easier to release)
-//   released state → threshold raised by hysteresis (harder to press)
 static void update_button(uint8_t btn_idx, uint16_t raw_us,
                           uint16_t threshold, uint16_t hysteresis) {
     int16_t hys     = btn_last_state[btn_idx] ? (int16_t)hysteresis : -(int16_t)hysteresis;
@@ -67,42 +74,44 @@ static void update_button(uint8_t btn_idx, uint16_t raw_us,
     }
 }
 
-void channel_map_init() {
-    Joystick.setXAxisRange(AXIS_MIN_US,  AXIS_MAX_US);
-    Joystick.setYAxisRange(AXIS_MIN_US,  AXIS_MAX_US);
-    Joystick.setRxAxisRange(AXIS_MIN_US, AXIS_MAX_US);
-    Joystick.setRyAxisRange(AXIS_MIN_US, AXIS_MAX_US);
+void channel_map_init(uint16_t axis_min_us, uint16_t axis_max_us, uint16_t axis_center_us) {
+    _axis_min    = axis_min_us;
+    _axis_max    = axis_max_us;
+    _axis_center = axis_center_us;
 
-    for (uint8_t i = 0; i < NUM_AXES;    i++) axis_last_us[i]   = AXIS_CENTER_US;
+    Joystick.setXAxisRange(_axis_min,  _axis_max);
+    Joystick.setYAxisRange(_axis_min,  _axis_max);
+    Joystick.setRxAxisRange(_axis_min, _axis_max);
+    Joystick.setRyAxisRange(_axis_min, _axis_max);
+
+    for (uint8_t i = 0; i < NUM_AXES;    i++) axis_last_us[i]   = _axis_center;
     for (uint8_t i = 0; i < NUM_BUTTONS; i++) btn_last_state[i] = false;
 
-    // sendState = false: we call Joystick.sendState() manually once per emit cycle.
     Joystick.begin(false);
 }
 
 void emit_channels(const uint16_t *frame, uint8_t ch_count) {
-    if (ch_count >= 1) update_axis(AXIS_X, frame[0], false);   // ch1 steering
-    if (ch_count >= 2) update_axis(AXIS_Y, frame[1], false);   // ch2 throttle
-    if (ch_count >= 3)
-        update_button(0, frame[2], BUTTON_THRESHOLD_US, BUTTON_HYSTERESIS_US);
-    if (ch_count >= 4)
-        update_button(1, frame[3], BUTTON_THRESHOLD_US, BUTTON_HYSTERESIS_US);
-    if (ch_count >= 5) update_axis(AXIS_RX, frame[4], false);  // ch5 Rx
-    if (ch_count >= 6) update_axis(AXIS_RY, frame[5], false);  // ch6 Ry
-    if (ch_count >= 7) {                                        // ch7 3-pos switch
+    if (ch_count >= 1)  update_axis(AXIS_X,  frame[0], false);  // ch1 steering
+    if (ch_count >= 2)  update_axis(AXIS_Y,  frame[1], false);  // ch2 throttle
+    if (ch_count >= 3)  update_button(0, frame[2], BUTTON_THRESHOLD_US, BUTTON_HYSTERESIS_US);
+    if (ch_count >= 4)  update_button(1, frame[3], BUTTON_THRESHOLD_US, BUTTON_HYSTERESIS_US);
+    if (ch_count >= 5)  update_axis(AXIS_RX, frame[4], false);  // ch5 Rx
+    if (ch_count >= 6)  update_axis(AXIS_RY, frame[5], false);  // ch6 Ry
+    if (ch_count >= 7) {                                         // ch7 3-pos switch
         update_button(2, frame[6], 1300, BUTTON_HYSTERESIS_US);
         update_button(3, frame[6], 1700, BUTTON_HYSTERESIS_US);
     }
-    if (ch_count >= 8)
-        update_button(4, frame[7], BUTTON_THRESHOLD_US, BUTTON_HYSTERESIS_US);
+    if (ch_count >= 8)  update_button(4, frame[7], BUTTON_THRESHOLD_US, BUTTON_HYSTERESIS_US);
+    if (ch_count >= 9)  update_button(5, frame[8], BUTTON_THRESHOLD_US, BUTTON_HYSTERESIS_US);
+    if (ch_count >= 10) update_button(6, frame[9], BUTTON_THRESHOLD_US, BUTTON_HYSTERESIS_US);
 
     Joystick.sendState();
 }
 
 void reset_to_neutral() {
     for (uint8_t i = 0; i < NUM_AXES; i++) {
-        axis_last_us[i] = AXIS_CENTER_US;
-        set_axis(i, AXIS_CENTER_US);
+        axis_last_us[i] = _axis_center;
+        set_axis(i, _axis_center);
     }
     for (uint8_t i = 0; i < NUM_BUTTONS; i++) {
         btn_last_state[i] = false;

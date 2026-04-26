@@ -42,6 +42,6 @@ Open a [GitHub Issue](../../issues) with:
 | File | Purpose |
 |------|---------|
 | `config.h` | Pin assignments, timing constants, and feature flags only — no logic |
-| `pwm_reader.cpp` | ISRs and PWM pulse measurement — no HID calls |
+| `pwm_poller.cpp` | Polled PWM frame capture and timing calibration — no HID calls |
 | `channel_map.cpp` | Channel→HID mapping, Joystick object — no PWM calls |
 | `pwm2hid_arduino.ino` | Wiring the modules together — minimal logic |
